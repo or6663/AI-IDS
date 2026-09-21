@@ -8,7 +8,9 @@
 - `0`：Normal（正常流量）
 - `1`：Attack（攻擊流量）
 
-目前已完成 Logistic Regression、Random Forest 與 XGBoost 三種模型的訓練與比較，並建立 Train / Validation / Test 評估流程。AI-IDS v1.0 使用 XGBoost 作為 Final Model，Threshold 由 Validation Set 在「Attack Recall ≥ 98%」的實驗約束下選定為 0.45；模型可保存及重新載入，並已整合至 Streamlit Dashboard，可對符合 UNSW-NB15 42-Feature Schema 的外部 CSV Network Flow 資料進行驗證、推論、警示、視覺化與結果下載。
+目前已完成 Logistic Regression、Random Forest 與 XGBoost 三種模型的訓練與比較，並建立 Train / Validation / Test 評估流程。AI-IDS v1.0 使用 XGBoost 作為 Final Model，Threshold 由 Validation Set 在「Attack Recall ≥ 98%」的實驗約束下選定為 0.45；模型可保存及重新載入，並已整合至 Streamlit Dashboard。
+
+目前 Dashboard 支援 **批次 CSV 分析（Batch CSV Analysis）** 與 **近即時網路流量重播（Near-real-time Network Flow Replay）** 兩種模式，可對符合 UNSW-NB15 42-Feature Schema 的 Network Flow 資料進行驗證、推論、警示與視覺化。Flow Replay 會將已記錄的 flow records 依時間間隔逐筆送入同一個 Frozen Model，以模擬持續流量抵達 IDS 的情境；目前尚未直接從 Network Interface 擷取 raw packets。
 
 ---
 
@@ -104,6 +106,46 @@ transform()
 ```
 
 避免使用 Test Set 資訊 fitting Preprocessor。
+
+---
+
+# 系統架構
+
+AI-IDS v1.0 將模型訓練與實際推論分離。正式模型在 Training / Validation 階段完成後 Freeze，Dashboard 與 CLI 推論只載入既有的 Model Bundle，不重新訓練模型。
+
+![AI-IDS v1.0 系統架構圖](results/system_architecture.png)
+
+目前 v1.0 的主要推論流程：
+
+```text
+符合 42-Feature Schema 的 Network Flow
+        ↓
+Feature Schema Validation
+        ↓
+Frozen Preprocessor
+        ↓
+192 Processed Features
+        ↓
+Frozen XGBoost Model
+        ↓
+Attack Probability
+        ↓
+Frozen Threshold = 0.45
+        ↓
+NORMAL / ATTACK
+        ↓
+Dashboard / Alert / Visualization
+```
+
+目前提供兩種資料輸入與展示方式：
+
+```text
+                         ┌─→ Batch CSV Analysis
+Network Flow CSV ────────┤
+                         └─→ Near-real-time Flow Replay
+```
+
+> Near-real-time Flow Replay 使用已完成 feature extraction 的 recorded network flows 模擬資料逐筆抵達；它不是 Live Packet Capture。完整的即時封包型 IDS 尚需要 Network Interface Capture、Flow Reconstruction 與 UNSW-NB15-compatible 42-Feature Extraction。
 
 ---
 
@@ -495,15 +537,15 @@ Attack      : 3
 
 # Streamlit IDS Dashboard
 
-Day 4 將 Day 3 已 Freeze 的 Final XGBoost Model 整合至 Streamlit Web Dashboard。
+Day 4 將已 Freeze 的 Final XGBoost Model 整合至 Streamlit Web Dashboard；Day 5 再加入 Near-real-time Network Flow Replay。
 
-Dashboard 啟動後會直接載入：
+Dashboard 啟動後載入：
 
 ```text
 models/xgboost_ids_final.joblib
 ```
 
-並從 Model Bundle 取得：
+Model Bundle 包含：
 
 ```text
 Frozen Preprocessor
@@ -512,31 +554,34 @@ Frozen XGBoost Model
 Classification Threshold = 0.45
 ```
 
-因此 Dashboard 不會重新訓練模型，也不另外 hard-code Threshold。
+因此 Dashboard 不重新訓練模型，也不另外 hard-code Threshold。
 
-目前 Dashboard pipeline：
+目前提供兩種 Detection Mode：
 
 ```text
-Network Flow CSV
+1. Batch CSV Analysis
+2. Near-real-time Flow Replay
+```
+
+## Batch CSV Analysis
+
+Batch Mode 一次分析上傳 CSV 中的所有 network flows：
+
+```text
+Upload Network Flow CSV
         ↓
 42-Feature Schema Validation
         ↓
-Frozen Preprocessor
+Frozen Model Inference
         ↓
-Frozen XGBoost Model
+Detection Summary / Security Alert
         ↓
-Attack Probability
+Visualization / Result Table
         ↓
-Frozen Threshold = 0.45
-        ↓
-NORMAL / ATTACK
-        ↓
-Summary / Alert / Visualization / Result Export
+CSV Result Export
 ```
 
-## Dashboard Features
-
-目前已完成：
+主要功能：
 
 - CSV Network Flow Upload
 - 42-Feature Schema Validation
@@ -546,11 +591,45 @@ Summary / Alert / Visualization / Result Export
 - Total / Normal / Attack Flow Summary
 - Attack Ratio
 - Suspicious Flow Security Alert
-- Normal / Attack Detection Distribution
-- Attack Probability Overview
+- Detection Distribution
+- Attack Probability Visualization
 - Threshold = 0.45 Visualization
 - Detection Results Table
 - Detection Result CSV Download
+
+## Near-real-time Network Flow Replay
+
+Day 5 新增 Flow Replay Mode，將 recorded CSV network flows 依序逐筆送入相同的 Frozen IDS inference pipeline。
+
+```text
+Recorded Network Flow CSV
+        ↓
+42-Feature Schema Validation
+        ↓
+Start Flow Replay
+        ↓
+Flow #1 → Frozen Model → Detection
+        ↓
+Wait Replay Interval
+        ↓
+Flow #2 → Frozen Model → Detection
+        ↓
+...
+```
+
+Replay Mode 支援：
+
+- CSV Network Flow Upload
+- 42-Feature Schema Validation
+- Replay Interval 調整
+- 逐筆 Frozen Model Inference
+- Processed / Normal / Attack Flow 即時統計
+- Attack Ratio 動態更新
+- Suspicious Flow Security Alert
+- Live Attack Probability Visualization
+- Threshold = 0.45 Visualization
+- Detection History
+- Replay Progress
 
 使用四筆 `sample_input.csv` 測試：
 
@@ -561,33 +640,24 @@ Summary / Alert / Visualization / Result Export
 | 3 | 0.9968 | ATTACK |
 | 4 | 0.4755 | ATTACK |
 
-Summary：
+完成後：
 
 ```text
-Total Flows  : 4
-Normal Flows : 1
-Attack Flows : 3
-Attack Ratio : 75.0%
+Processed Flows : 4
+Normal Flows    : 1
+Attack Flows    : 3
+Attack Ratio    : 75.0%
 ```
 
-Dashboard 結果與 `src/predict_csv.py` 的 Frozen Model inference 結果一致。
+CLI CSV inference、Batch Dashboard 與 Flow Replay 三種 inference path 對相同 sample input 得到一致結果。
 
 ## Input Validation
 
-Dashboard 會先檢查所有 42 個必要 features。
+Dashboard 會先檢查模型需要的 42 個 features。
 
-Day 4 另外使用缺少 `dur` 的 41-feature CSV 測試，Dashboard 成功阻擋 inference 並顯示：
+Day 4 使用缺少 `dur` 的 41-feature CSV 測試，Dashboard 成功阻擋 inference 並顯示缺少必要 feature，因此錯誤 schema 不會直接送入 Preprocessor 或 XGBoost Model。
 
-```text
-Invalid CSV: 1 required feature(s) are missing.
-
-Missing features:
-["dur"]
-```
-
-因此錯誤 schema 不會直接送入 Preprocessor 或 XGBoost Model。
-
-> Dashboard 目前分析的是已完成 feature extraction 的 Network Flow CSV，尚未直接從 Network Interface 擷取 raw packets，因此目前仍屬於 Machine Learning-Based Network Intrusion Detection Prototype，而不是完整的 real-time packet-based IDS。
+> Dashboard 與 Flow Replay 目前分析的都是已完成 feature extraction 的 Network Flow 資料。v1.0 尚未直接從 Network Interface 擷取 raw packets，因此定位為 **Machine Learning-Based Network Intrusion Detection Prototype**，而不是完整的 Live Packet-Based IDS。
 
 ---
 
@@ -605,7 +675,9 @@ AI-IDS/
 │   ├── day01.md
 │   ├── day02.md
 │   ├── day03.md
-│   └── day04.md
+│   ├── day04.md
+│   ├── day05.md
+│   └── day06.md
 │
 ├── models/
 │   ├── xgboost_ids.joblib
@@ -615,7 +687,8 @@ AI-IDS/
 │   ├── confusion_matrix.png
 │   ├── roc_curve.png
 │   ├── pr_curve.png
-│   └── threshold_tradeoff.png
+│   ├── threshold_tradeoff.png
+│   └── system_architecture.png
 │
 ├── src/
 │   ├── explore_data.py
@@ -626,7 +699,8 @@ AI-IDS/
 │   ├── train_xgboost_final.py
 │   ├── predict.py
 │   ├── predict_csv.py
-│   └── create_sample_input.py
+│   ├── create_sample_input.py
+│   └── flow_replay.py
 │
 ├── app.py
 ├── .gitignore
@@ -634,7 +708,7 @@ AI-IDS/
 └── requirements.txt
 ```
 
-> Dataset CSV 與已訓練 Model 不包含於 Git Repository。
+> Dataset CSV 與已訓練 Model 不包含於 Git Repository。`private_notes/` 為本機複習資料並由 `.gitignore` 排除，不屬於公開專案內容。
 
 ---
 
@@ -704,6 +778,14 @@ python src/predict.py
 python src/predict_csv.py data/sample_input.csv
 ```
 
+## CLI Near-real-time Flow Replay
+
+```bash
+python src/flow_replay.py
+```
+
+預設會讀取 `data/sample_input.csv`，並依設定的 Replay Interval 將 network flows 逐筆送入 Frozen Model。
+
 ## Streamlit IDS Dashboard
 
 ```bash
@@ -716,49 +798,60 @@ streamlit run app.py
 
 # 目前限制
 
-目前專案屬於 **Machine Learning-based Network Intrusion Detection Prototype**。
+目前專案屬於 **Machine Learning-Based Network Intrusion Detection Prototype**。
 
-目前輸入資料必須已經符合 UNSW-NB15 的 42-Feature Schema。
+v1.0 的模型輸入必須已經符合 UNSW-NB15 的 42-Feature Schema。雖然 Day 5 已加入 Near-real-time Flow Replay，但 Replay 的是 recorded network-flow rows，而不是直接從實體 Network Interface 擷取封包。
 
 尚未實作：
 
 ```text
-Real-time Packet Capture
-Flow Reconstruction
-Real-time Feature Extraction
-Real-time Network Monitoring
+Network Interface Capture
+        ↓
+Raw Packet Capture
+        ↓
+Bidirectional Flow Reconstruction
+        ↓
+Historical / Contextual Statistics
+        ↓
+UNSW-NB15-Compatible 42-Feature Extraction
 ```
 
-因此目前系統不能直接從 Network Interface 擷取封包並即時產生 UNSW-NB15 Features。
+UNSW-NB15 的部分特徵具有 flow history / contextual statistics 性質，因此不能只從單一 packet 直接取得。v1.0 不以任意固定值填補這些特徵，也不將 Flow Replay 宣稱為完整的 Live Packet IDS。
+
+另一項主要模型限制是 Final Test FPR = 30.53%。目前模型偏向高 Attack Recall 的 operating point，能降低漏報，但會產生較多 False Positive。
 
 ---
 
 # Future Work
 
-AI-IDS v1.0 的 Model 已 Freeze，且 Day 4 已完成 Streamlit Dashboard、CSV Upload、Detection UI、Alert 與基本 Monitoring Visualization。
+AI-IDS v1.0 完成後，後續版本可分為兩個方向。
 
-後續 v1.0 工作集中於：
-
-- Architecture Diagram
-- Demo 與 Documentation
-- Near-real-time / Flow Replay 可行性研究
-- Packet / Flow Collection 與 42-Feature Extraction 可行性分析
-
-模型層面的後續改善留待未來版本：
+## Model Improvement
 
 - 在維持高 Attack Recall 的前提下降低 False Positive Rate
 - XGBoost Feature Explainability
 - Feature Engineering / Feature Selection
 - Hyperparameter Tuning
-- Network Flow Feature Extraction
-- Real-time Network Traffic Detection
+- 更完整的不同資料分布與泛化能力評估
 - Multi-class Attack Classification
+
+## Real-time Pipeline
+
+- Network Interface Packet Capture
+- Bidirectional Flow Reconstruction
+- Flow State Management
+- Historical / Contextual Feature Aggregation
+- UNSW-NB15-Compatible 42-Feature Extraction
+- Live Network Traffic Detection
+- Throughput / Latency Evaluation
+
+以上項目留待未來版本，不再以 Test Set 反覆調整目前 v1.0 Frozen Model。
 
 ---
 
 # Development Status
 
-目前已完成：
+AI-IDS v1.0 已完成：
 
 - [x] Dataset Exploration
 - [x] Data Preprocessing
@@ -786,6 +879,38 @@ AI-IDS v1.0 的 Model 已 Freeze，且 Day 4 已完成 Streamlit Dashboard、CSV
 - [x] Detection Summary / Security Alert
 - [x] Detection Distribution / Attack Probability Visualization
 - [x] Detection Result CSV Export
-- [ ] Architecture / Demo Presentation
-- [ ] Near-real-time / Flow Replay Investigation
-- [ ] Real-time Feature Extraction
+- [x] CLI Network Flow Replay
+- [x] Near-real-time Flow Replay Dashboard
+- [x] Dynamic Replay Metrics / Detection History
+- [x] System Architecture Diagram
+- [x] Day 1–Day 5 Technical Development Logs
+- [x] Day 6 Final Verification / Documentation
+
+完整 Live Packet Capture 與 Real-time 42-Feature Extraction 不屬於 v1.0 已完成功能，列為後續版本研究方向。
+
+---
+
+# AI-IDS v1.0
+
+目前版本定位：
+
+> **Machine Learning-Based Network Intrusion Detection Prototype with Batch CSV Analysis and Near-real-time Network Flow Replay**
+
+Final Model：
+
+```text
+Model          : XGBoost
+Input          : 42 Network Flow Features
+Processed      : 192 Features
+Threshold      : 0.45
+Accuracy       : 85.83%
+Attack Recall  : 99.18%
+Attack Precision: 79.92%
+Attack F1      : 88.52%
+FPR            : 30.53%
+FNR            : 0.82%
+ROC-AUC        : 0.9847
+AP             : 0.9887
+```
+
+以上評估結果皆以 UNSW-NB15 Official Testing Set 與 Frozen Threshold = 0.45 為基準。
