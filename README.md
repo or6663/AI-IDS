@@ -111,11 +111,11 @@ transform()
 
 # 系統架構
 
-AI-IDS v1.0 將模型訓練與實際推論分離。正式模型在 Training / Validation 階段完成後 Freeze，Dashboard 與 CLI 推論只載入既有的 Model Bundle，不重新訓練模型。
+AI-IDS v1.1 將離線訓練與實際推論分離。Dashboard 的兩種偵測模式與 CLI 共用正式模型包 `models/xgboost_ids_final.joblib`，內含固定前處理器、XGBoost 模型、42 個特徵的欄位順序與正式門檻 0.45。
 
-![AI-IDS v1.0 系統架構圖](results/system_architecture.png)
+![AI-IDS v1.1 系統架構圖](results/system_architecture.png)
 
-目前 v1.0 的主要推論流程：
+主要推論流程如下。
 
 ```text
 符合 42-Feature Schema 的 Network Flow
@@ -130,7 +130,7 @@ Frozen XGBoost Model
         ↓
 Attack Probability
         ↓
-Frozen Threshold = 0.45
+Classification Threshold (default 0.45)
         ↓
 NORMAL / ATTACK
         ↓
@@ -146,6 +146,8 @@ Network Flow CSV ────────┤
 ```
 
 > Near-real-time Flow Replay 使用已完成 feature extraction 的 recorded network flows 模擬資料逐筆抵達；它不是 Live Packet Capture。完整的即時封包型 IDS 尚需要 Network Interface Capture、Flow Reconstruction 與 UNSW-NB15-compatible 42-Feature Extraction。
+
+Dashboard 的自訂門檻適用於當次批次分析或重播。警示分級、篩選與排序、單筆特徵與 XAI、CSV 匯出及選用標籤評估都在批次分析中提供。正式模型效能頁另外呈現既有研究指標與實驗圖表，固定使用正式評估結果。
 
 ---
 
