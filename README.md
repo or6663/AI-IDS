@@ -258,10 +258,11 @@ Day 3 將官方 Training Set 再以 `stratify=y` 切分為 Training / Validation
 ```text
 Training   → 訓練 Model / fit Preprocessor
 Validation → 選擇 Classification Threshold
-Testing    → 最終獨立評估
+Testing    → 正式結果評估
 ```
 
 Final XGBoost 使用與 Day 2 相同的主要 hyperparameters，避免針對 Test Set 反覆調整模型。
+官方測試集曾用於 Day 2 的初步比較與門檻探索。Day 3 的正式模型門檻由 Validation Set 選定。
 
 ## Validation-based Threshold Selection
 
@@ -291,7 +292,7 @@ Validation 結果：
 Threshold = 0.45
 ```
 
-Threshold 在 Validation Set 選定後不再依據 Test Set 修改，以保留 Test Set 作為最終獨立評估資料。
+Threshold 在 Validation Set 選定後即凍結，正式測試使用此設定。
 
 ## Final Test Metrics
 
@@ -539,7 +540,7 @@ Attack      : 3
 
 Day 4 將已 Freeze 的 Final XGBoost Model 整合至 Streamlit Web Dashboard；Day 5 再加入 Near-real-time Network Flow Replay。
 
-Dashboard 啟動後載入：
+兩種偵測模式載入：
 
 ```text
 models/xgboost_ids_final.joblib
@@ -554,13 +555,14 @@ Frozen XGBoost Model
 Classification Threshold = 0.45
 ```
 
-因此 Dashboard 不重新訓練模型，也不另外 hard-code Threshold。
+兩種偵測模式都從模型包讀取預設分類門檻。
 
-目前提供兩種 Detection Mode：
+在 **Dashboard View** 可選擇：
 
 ```text
 1. Batch CSV Analysis
 2. Near-real-time Flow Replay
+3. Model Evaluation
 ```
 
 ## Batch CSV Analysis
@@ -659,6 +661,20 @@ Day 4 使用缺少 `dur` 的 41-feature CSV 測試，Dashboard 成功阻擋 infe
 
 > Dashboard 與 Flow Replay 目前分析的都是已完成 feature extraction 的 Network Flow 資料。v1.0 尚未直接從 Network Interface 擷取 raw packets，因此定位為 **Machine Learning-Based Network Intrusion Detection Prototype**，而不是完整的 Live Packet-Based IDS。
 
+## v1.1 Dashboard 操作
+
+側欄頂端的 **語言 / Language** 可切換繁體中文（預設）和 English。切換會保留同一工作階段中目前的檔案、門檻、篩選、排序和 Flow 選取。重播進行中會暫停語言切換；完成後可切換語言查看同一份重播結果。
+
+1. 在 **Batch CSV Analysis** 上傳符合 42 欄 schema 的 CSV。在側欄勾選 **Enable Custom Threshold** 可調整當次 Batch 或 Replay 的分類門檻，關閉後恢復正式門檻 0.45。
+2. 在 **Detection Results** 篩選正常、可疑或高優先級流量，並依原始順序或分數升降排列。高優先級需同時達到當前分類門檻與分數 0.80，用於安排警示檢視順序。結果保留原始 Flow 編號，完整統計與 44 欄 CSV 匯出涵蓋所有流量。
+3. 在 **Flow Details** 依原始編號選取流量，查看 42 個原始特徵、重要欄位的中文說明、預測分數、分類與優先級。勾選 **Explain this prediction** 可查看 XGBoost 對 192 個前處理後特徵的正負貢獻。貢獻以 log-odds 為單位，加上基準值可重建模型原始輸出。
+4. CSV 中所有 `label` 值均為 0 或 1 時，**Uploaded CSV Evaluation** 會依當前門檻計算混淆矩陣與分類指標，並提供 TP、TN、FP、FN 篩選。若標籤有缺漏或無效值，仍可執行推論並匯出預測。Batch 分數圖顯示前 200 筆，完整推論與評估使用所有流量。
+5. **Model Evaluation** 顯示 Day 1–3 的模型比較、正式門檻 0.45 下的歷史指標與四張既有實驗圖，供對照上傳資料的評估結果。
+
+功能設計、驗證案例與已知限制見 [Day 7 開發紀錄](docs/day07.md)。
+
+翻譯與特徵說明集中於 `src/i18n.py`。效能頁使用對應語言的實驗圖，原始欄位名稱與下載 CSV 的欄位及 `ATTACK`／`NORMAL` 值維持原格式。Streamlit 原生上傳區的內建按鈕與拖放提示由框架顯示，例如 `Browse files`。
+
 ---
 
 # Project Structure
@@ -677,7 +693,8 @@ AI-IDS/
 │   ├── day03.md
 │   ├── day04.md
 │   ├── day05.md
-│   └── day06.md
+│   ├── day06.md
+│   └── day07.md
 │
 ├── models/
 │   ├── xgboost_ids.joblib
@@ -688,9 +705,11 @@ AI-IDS/
 │   ├── roc_curve.png
 │   ├── pr_curve.png
 │   ├── threshold_tradeoff.png
+│   ├── *.zh-TW.png
 │   └── system_architecture.png
 │
 ├── src/
+│   ├── i18n.py
 │   ├── explore_data.py
 │   ├── preprocess.py
 │   ├── train_logistic.py
